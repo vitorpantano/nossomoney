@@ -1,0 +1,23 @@
+// Regras de segurança do Cloud Firestore do Nosso Money.
+//
+// Este arquivo é uma CÓPIA de referência: as regras valem só depois de
+// coladas em Firebase Console → Firestore → Regras → Publicar.
+// Troque os UIDs de exemplo pelos UIDs reais (Authentication → Usuários).
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Único documento do app: lançamentos e recados do casal.
+    // Só o Vitor e a Thais, logados com e-mail e senha, podem ler e gravar.
+    match /financas/casal_data {
+      allow read, write: if request.auth != null
+        && request.auth.uid in ['UID_DO_VITOR', 'UID_DA_THAIS'];
+    }
+
+    // Todo o resto do banco fica fechado.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
