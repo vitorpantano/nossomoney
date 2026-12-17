@@ -81,6 +81,36 @@
 </head>
 <body class="bg-slate-50 text-slate-800 font-sans antialiased min-h-screen flex flex-col md:flex-row">
 
+    <!-- Login Screen -->
+    <div id="loginScreen" class="fixed inset-0 z-[100] bg-gradient-to-br from-pink-50 via-white to-sky-50 flex items-center justify-center p-4">
+        <form id="loginForm" class="w-full max-w-sm bg-white rounded-2xl shadow-xl border border-slate-100 p-8 space-y-5">
+            <div class="flex flex-col items-center text-center space-y-2">
+                <div class="w-14 h-14 rounded-2xl bg-gradient-to-tr from-pink-500 via-purple-500 to-sky-500 flex items-center justify-center text-white shadow-md shadow-pink-200">
+                    <i class="fa-solid fa-heart text-2xl"></i>
+                </div>
+                <h1 class="font-bold text-slate-800 text-xl">Vitor & Thais</h1>
+                <p class="text-xs text-slate-400 font-medium">Entre para acessar a Gestão Financeira</p>
+            </div>
+            <div class="space-y-3">
+                <div>
+                    <label for="loginEmail" class="block text-xs font-semibold text-slate-600 mb-1">E-mail</label>
+                    <input id="loginEmail" type="email" autocomplete="username" required class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+                <div>
+                    <label for="loginPassword" class="block text-xs font-semibold text-slate-600 mb-1">Senha</label>
+                    <input id="loginPassword" type="password" autocomplete="current-password" required class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                </div>
+            </div>
+            <p id="loginError" class="hidden text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2"></p>
+            <button id="loginSubmit" type="submit" class="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl shadow-md transition disabled:opacity-60">
+                Entrar
+            </button>
+            <button id="forgotPasswordBtn" type="button" class="w-full text-xs text-slate-500 hover:text-emerald-700 transition">
+                Esqueci minha senha
+            </button>
+        </form>
+    </div>
+
     <!-- Mobile Header Navigation -->
     <header class="md:hidden bg-white border-b border-slate-200 p-4 flex justify-between items-center sticky top-0 z-30 shadow-sm">
         <div class="flex items-center space-x-2">
@@ -116,6 +146,12 @@
                 </span>
                 <button id="manualSyncBtn" onclick="window.refreshUI()" title="Sincronizar dados" class="text-slate-400 hover:text-emerald-600 transition">
                     <i class="fa-solid fa-rotate text-xs"></i>
+                </button>
+            </div>
+            <div class="px-6 py-2 border-b border-slate-100 flex items-center justify-between text-xs">
+                <span id="userEmailLabel" class="text-slate-500 truncate mr-2"></span>
+                <button id="logoutBtn" onclick="window.logout()" title="Sair" class="text-slate-400 hover:text-red-600 transition flex items-center gap-1 shrink-0">
+                    <i class="fa-solid fa-right-from-bracket text-xs"></i> Sair
                 </button>
             </div>
 
@@ -826,7 +862,7 @@
     <!-- Firebase Scripts (Module Import) -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
         import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         // ==============================================================================
@@ -872,17 +908,21 @@
                 db = getFirestore(app);
                 auth = getAuth(app);
 
-                signInAnonymously(auth).then(() => {
-                    onAuthStateChanged(auth, (user) => {
-                        currentUser = user;
-                        if (user) {
-                            updateSyncStatus('online', 'Sincronizado (Nuvem)');
-                            listenToCloudData();
-                        }
-                    });
-                }).catch(err => {
-                    console.warn("Erro ao autenticar no Firebase, usando modo local:", err);
-                    setupLocalDataFallback();
+                setupLoginForm();
+                onAuthStateChanged(auth, (user) => {
+                    currentUser = user;
+                    if (user) {
+                        showLoginScreen(false);
+                        const label = document.getElementById('userEmailLabel');
+                        if (label) label.innerText = user.email || '';
+                        updateSyncStatus('online', 'Sincronizado (Nuvem)');
+                        listenToCloudData();
+                    } else {
+                        stopListening();
+                        clearLocalData();
+                        showLoginScreen(true);
+                        updateSyncStatus('offline', 'Desconectado');
+                    }
                 });
             } else {
                 console.warn("API Key não informada. Usando Modo Local.");
@@ -893,8 +933,96 @@
             setupLocalDataFallback();
         }
 
+        let unsubscribeSnapshot = null;
+
+        function showLoginScreen(show) {
+            const el = document.getElementById('loginScreen');
+            if (el) el.classList.toggle('hidden', !show);
+        }
+
+        function showLoginError(msg, isInfo) {
+            const el = document.getElementById('loginError');
+            if (!el) return;
+            el.innerText = msg;
+            el.className = isInfo
+                ? "text-xs text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-lg px-3 py-2"
+                : "text-xs text-red-600 bg-red-50 border border-red-100 rounded-lg px-3 py-2";
+        }
+
+        function translateAuthError(err) {
+            const code = (err && err.code) || '';
+            if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found' || code === 'auth/invalid-email') {
+                return 'E-mail ou senha incorretos.';
+            }
+            if (code === 'auth/too-many-requests') return 'Muitas tentativas. Aguarde alguns minutos e tente de novo.';
+            if (code === 'auth/network-request-failed') return 'Sem conexão com a internet.';
+            return 'Não foi possível entrar. Tente novamente.';
+        }
+
+        function setupLoginForm() {
+            const form = document.getElementById('loginForm');
+            const submit = document.getElementById('loginSubmit');
+            const forgot = document.getElementById('forgotPasswordBtn');
+            if (!form) return;
+
+            form.addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const email = document.getElementById('loginEmail').value.trim();
+                const password = document.getElementById('loginPassword').value;
+                submit.disabled = true;
+                submit.innerText = 'Entrando...';
+                try {
+                    await signInWithEmailAndPassword(auth, email, password);
+                    document.getElementById('loginPassword').value = '';
+                    document.getElementById('loginError').classList.add('hidden');
+                } catch (err) {
+                    showLoginError(translateAuthError(err));
+                } finally {
+                    submit.disabled = false;
+                    submit.innerText = 'Entrar';
+                }
+            });
+
+            forgot.addEventListener('click', async () => {
+                const email = document.getElementById('loginEmail').value.trim();
+                if (!email) {
+                    showLoginError('Digite seu e-mail acima e clique novamente em "Esqueci minha senha".');
+                    return;
+                }
+                try {
+                    await sendPasswordResetEmail(auth, email);
+                } catch (err) {
+                    // Não revela se o e-mail existe ou não
+                }
+                showLoginError('Se esse e-mail estiver cadastrado, você receberá um link para redefinir a senha.', true);
+            });
+        }
+
+        window.logout = async function() {
+            if (!auth) return;
+            if (!confirm('Deseja sair da sua conta?')) return;
+            await signOut(auth);
+        };
+
+        function stopListening() {
+            if (unsubscribeSnapshot) {
+                unsubscribeSnapshot();
+                unsubscribeSnapshot = null;
+            }
+        }
+
+        function clearLocalData() {
+            localStorage.removeItem('financas_vt_data');
+            window.AppState.lancamentos = [];
+            window.AppState.notes = [];
+            const label = document.getElementById('userEmailLabel');
+            if (label) label.innerText = '';
+            if (window.refreshUI) window.refreshUI();
+        }
+
         // Local storage backup
         function setupLocalDataFallback() {
+            showLoginScreen(false);
             updateSyncStatus('offline', 'Modo Local');
             const saved = localStorage.getItem('financas_vt_data');
             if (saved) {
@@ -917,9 +1045,10 @@
         function listenToCloudData() {
             if (!db) return;
 
+            stopListening();
             const docRef = doc(db, DOC_PATH[0], DOC_PATH[1]);
 
-            onSnapshot(docRef, (snap) => {
+            unsubscribeSnapshot = onSnapshot(docRef, (snap) => {
                 if (snap.exists()) {
                     const data = snap.data();
                     window.AppState.lancamentos = data.lancamentos || [];
@@ -930,6 +1059,11 @@
                 window.refreshUI();
             }, (error) => {
                 console.error("Erro ao ouvir dados do Firestore:", error);
+                if (error && error.code === 'permission-denied') {
+                    updateSyncStatus('offline', 'Sem permissão');
+                    alert('Sua conta não tem permissão para acessar estes dados. Verifique as regras do Firestore.');
+                    return;
+                }
                 setupLocalDataFallback();
             });
         }
