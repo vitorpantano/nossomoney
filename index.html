@@ -911,6 +911,11 @@
                 setupLoginForm();
                 onAuthStateChanged(auth, (user) => {
                     currentUser = user;
+                    if (user && (user.isAnonymous || !user.email)) {
+                        // Sessão antiga do login anônimo: descarta e pede login
+                        signOut(auth);
+                        return;
+                    }
                     if (user) {
                         showLoginScreen(false);
                         const label = document.getElementById('userEmailLabel');
@@ -1061,7 +1066,8 @@
                 console.error("Erro ao ouvir dados do Firestore:", error);
                 if (error && error.code === 'permission-denied') {
                     updateSyncStatus('offline', 'Sem permissão');
-                    alert('Sua conta não tem permissão para acessar estes dados. Verifique as regras do Firestore.');
+                    alert('Sua conta não tem permissão para acessar estes dados. Entre com outra conta ou verifique as regras do Firestore.');
+                    signOut(auth);
                     return;
                 }
                 setupLocalDataFallback();
